@@ -42,7 +42,7 @@ FROM nexus.pgk.ru/base-images/python:3.13-slim-trixie-uv-0.6
 WORKDIR /app
 USER python
 
-COPY --from=uv --chown=python:python /python/.venv /python/.venv
+COPY --from=uv --chown=python:python /app/.venv /app/.venv
 
 RUN ls -lah
 
