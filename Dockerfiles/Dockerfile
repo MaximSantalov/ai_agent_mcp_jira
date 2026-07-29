@@ -13,6 +13,7 @@ ENV UV_LINK_MODE=copy
 
 # Generate proper TOML lockfile first
 RUN uv lock
+RUN ls -lah
 
 # Install the project's dependencies using the lockfile
 RUN uv sync --frozen --extra wpad --no-install-project --no-dev --no-editable
