@@ -13,6 +13,8 @@ ENV UV_LINK_MODE=copy
 
 # Generate proper TOML lockfile first
 COPY pyproject.toml pyproject.toml
+COPY README.md README.md
+RUN ls -lah
 RUN uv lock
 RUN ls -lah
 
