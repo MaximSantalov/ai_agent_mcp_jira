@@ -26,6 +26,8 @@ COPY . /app
 
 RUN ls -lah
 
+RUN cat uv.lock
+
 RUN uv sync --frozen --extra wpad --no-dev --no-editable
 
 # Remove unnecessary files from the virtual environment before copying
