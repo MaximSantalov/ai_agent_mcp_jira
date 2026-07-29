@@ -169,3 +169,9 @@ vcs = "git"
 style = "pep440"
 bump = true
 fallback-version = "0.0.0"
+
+[[tool.uv.index]]
+name = "nexus"
+url = "https://nexus.pgk.ru/repository/pypi-group/simple/"
+publish-url = "https://nexus.pgk.ru/repository/pypi-local/"
+default = true
