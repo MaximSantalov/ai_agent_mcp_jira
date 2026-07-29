@@ -12,8 +12,10 @@ ENV UV_COMPILE_BYTECODE=1
 ENV UV_LINK_MODE=copy
 
 # Generate proper TOML lockfile first
-COPY pyproject.toml pyproject.toml
-COPY README.md README.md
+# COPY pyproject.toml pyproject.toml
+# COPY README.md README.md
+COPY . /app
+RUN rm -f uv.lock
 RUN ls -lah
 RUN uv lock
 RUN ls -lah
@@ -22,12 +24,7 @@ RUN ls -lah
 RUN uv sync --frozen --extra wpad --no-install-project --no-dev --no-editable
 
 # Then, copy the rest of the project source code and install it
-COPY . /app
-
-RUN ls -lah
-
-RUN cat uv.lock
-
+# COPY . /app
 RUN uv sync --frozen --extra wpad --no-dev --no-editable
 
 # Remove unnecessary files from the virtual environment before copying
