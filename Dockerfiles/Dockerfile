@@ -36,14 +36,14 @@ RUN find /app/.venv -name '__pycache__' -type d -exec rm -rf {} + && \
 
 # Final stage
 # FROM python:3.13-alpine
-FROM nexus.pgk.ru/base-images/python:3.13-slim-trixie
+FROM nexus.pgk.ru/base-images/python:3.13-slim-trixie-uv-0.6
 
 # Create a non-root user 'app'
-RUN adduser -D -h /home/app -s /bin/sh app
+# RUN adduser -D -h /home/app -s /bin/sh app
 WORKDIR /app
-USER app
+USER python
 
-COPY --from=uv --chown=app:app /app/.venv /app/.venv
+COPY --from=uv --chown=python:python /app/.venv /app/.venv
 
 # Place executables in the environment at the front of the path
 ENV PATH="/app/.venv/bin:$PATH"
