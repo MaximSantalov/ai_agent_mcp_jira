@@ -35,7 +35,8 @@ RUN find /app/.venv -name '__pycache__' -type d -exec rm -rf {} + && \
     echo "Cleaned up .venv"
 
 # Final stage
-FROM python:3.13-alpine
+# FROM python:3.13-alpine
+FROM nexus.pgk.ru/base-images/python:3.13-slim-trixie
 
 # Create a non-root user 'app'
 RUN adduser -D -h /home/app -s /bin/sh app
