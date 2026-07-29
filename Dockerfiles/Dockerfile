@@ -42,6 +42,8 @@ USER python
 
 COPY --from=uv --chown=python:python /app/.venv /app/.venv
 
+RUN ls -lah
+
 # Place executables in the environment at the front of the path
 ENV PATH="/app/.venv/bin:$PATH"
 
