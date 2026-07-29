@@ -23,6 +23,9 @@ RUN uv sync --frozen --extra wpad --no-install-project --no-dev --no-editable
 
 # Then, copy the rest of the project source code and install it
 COPY . /app
+
+RUN ls -lah
+
 RUN uv sync --frozen --extra wpad --no-dev --no-editable
 
 # Remove unnecessary files from the virtual environment before copying
