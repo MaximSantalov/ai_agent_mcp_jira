@@ -12,6 +12,7 @@ ENV UV_COMPILE_BYTECODE=1
 ENV UV_LINK_MODE=copy
 
 # Generate proper TOML lockfile first
+COPY pyproject.toml pyproject.toml
 RUN uv lock
 RUN ls -lah
 
