@@ -1,5 +1,6 @@
 # Use a Python image with uv pre-installed
-FROM ghcr.io/astral-sh/uv:python3.13-alpine AS uv
+# FROM ghcr.io/astral-sh/uv:python3.13-alpine AS uv
+FROM nexus.pgk.ru/base-images/python-oracle:3.13-slim-uv-0.6
 
 # Install the project into `/app`
 WORKDIR /app
