@@ -1176,6 +1176,72 @@ async def get_worklog(
 
 
 @jira_mcp.tool(
+    tags={"jira", "tempo", "read", "toolset:jira_worklog"},
+    annotations={"title": "Get Tempo Worklogs", "readOnlyHint": True},
+)
+async def get_tempo_worklogs(
+    ctx: Context,
+    date_from: Annotated[
+        str,
+        Field(description="First worklog date, inclusive, in YYYY-MM-DD format"),
+    ],
+    date_to: Annotated[
+        str,
+        Field(description="Last worklog date, inclusive, in YYYY-MM-DD format"),
+    ],
+    project_keys: Annotated[
+        list[str] | None,
+        Field(description="Optional Jira project keys, for example ['PROJ']"),
+    ] = None,
+    issue_keys: Annotated[
+        list[str] | None,
+        Field(description="Optional Jira issue keys, for example ['PROJ-123']"),
+    ] = None,
+    workers: Annotated[
+        list[str] | None,
+        Field(description="Optional Jira or Tempo user keys"),
+    ] = None,
+    limit: Annotated[
+        int,
+        Field(description="Maximum returned worklogs", ge=1, le=2000),
+    ] = 500,
+    *,
+    raw_response: Annotated[
+        bool,
+        Field(description="Return original Tempo JSON for diagnostics"),
+    ] = False,
+) -> str:
+    """Search Tempo Timesheets DC worklogs by an inclusive date range."""
+    jira = await get_jira_fetcher(ctx)
+    result = await run_jira_fetcher_call(
+        jira.search_tempo_worklogs,
+        date_from=date_from,
+        date_to=date_to,
+        project_keys=project_keys,
+        issue_keys=issue_keys,
+        workers=workers,
+        raw_response=raw_response,
+    )
+
+    if raw_response:
+        return json.dumps(result, indent=2, ensure_ascii=False)
+
+    selected = result[:limit]
+    return json.dumps(
+        {
+            "date_from": date_from,
+            "date_to": date_to,
+            "count": len(selected),
+            "available_in_response": len(result),
+            "truncated": len(result) > limit,
+            "worklogs": selected,
+        },
+        indent=2,
+        ensure_ascii=False,
+    )
+
+
+@jira_mcp.tool(
     tags={"jira", "read", "toolset:jira_attachments"},
     annotations={"title": "Download Attachments", "readOnlyHint": True},
 )

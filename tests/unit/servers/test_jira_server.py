@@ -87,6 +87,7 @@ def mock_jira_fetcher():
     mock_fetcher.get_available_transitions.return_value = []
     mock_fetcher.get_issue_watchers.return_value = {"watchCount": 0, "watchers": []}
     mock_fetcher.get_worklogs.return_value = []
+    mock_fetcher.search_tempo_worklogs.return_value = []
 
     # Configure search_issues to return fixture data
     def mock_search_issues(jql, **kwargs):
@@ -495,6 +496,7 @@ def test_jira_mcp(mock_jira_fetcher, mock_base_jira_config):
         get_service_desk_queues,
         get_sprint_issues,
         get_sprints_from_board,
+        get_tempo_worklogs,
         get_transitions,
         get_user_profile,
         get_worklog,
@@ -537,6 +539,7 @@ def test_jira_mcp(mock_jira_fetcher, mock_base_jira_config):
     jira_sub_mcp.add_tool(get_request_type_fields)
     jira_sub_mcp.add_tool(get_transitions)
     jira_sub_mcp.add_tool(get_worklog)
+    jira_sub_mcp.add_tool(get_tempo_worklogs)
     jira_sub_mcp.add_tool(download_attachments)
     jira_sub_mcp.add_tool(get_issue_images)
     jira_sub_mcp.add_tool(get_field_options)
@@ -3282,6 +3285,75 @@ async def test_add_worklog(jira_client, mock_jira_fetcher):
     result = json.loads(response.content[0].text)
     assert result["worklog"]["time_spent"] == "1h 30m"
     assert result["worklog"]["time_spent_seconds"] == 5400
+
+
+@pytest.mark.anyio
+async def test_get_tempo_worklogs_limits_and_reports_results(
+    jira_client, mock_jira_fetcher
+):
+    """Tempo worklogs are filtered, limited, and returned with result metadata."""
+    mock_jira_fetcher.search_tempo_worklogs.return_value = [
+        {"tempoWorklogId": 1},
+        {"tempoWorklogId": 2},
+        {"tempoWorklogId": 3},
+    ]
+
+    response = await jira_client.call_tool(
+        "jira_get_tempo_worklogs",
+        {
+            "date_from": "2024-01-01",
+            "date_to": "2024-01-31",
+            "project_keys": ["PROJ"],
+            "issue_keys": ["PROJ-1"],
+            "workers": ["alice"],
+            "limit": 2,
+        },
+    )
+
+    mock_jira_fetcher.search_tempo_worklogs.assert_called_once_with(
+        date_from="2024-01-01",
+        date_to="2024-01-31",
+        project_keys=["PROJ"],
+        issue_keys=["PROJ-1"],
+        workers=["alice"],
+        raw_response=False,
+    )
+    result = json.loads(response.content[0].text)
+    assert result == {
+        "date_from": "2024-01-01",
+        "date_to": "2024-01-31",
+        "count": 2,
+        "available_in_response": 3,
+        "truncated": True,
+        "worklogs": [{"tempoWorklogId": 1}, {"tempoWorklogId": 2}],
+    }
+
+
+@pytest.mark.anyio
+async def test_get_tempo_worklogs_returns_raw_response(jira_client, mock_jira_fetcher):
+    """Raw mode preserves the Tempo response for endpoint diagnostics."""
+    raw_response = {"results": [{"tempoWorklogId": 1}], "metadata": {"count": 1}}
+    mock_jira_fetcher.search_tempo_worklogs.return_value = raw_response
+
+    response = await jira_client.call_tool(
+        "jira_get_tempo_worklogs",
+        {
+            "date_from": "2024-01-01",
+            "date_to": "2024-01-01",
+            "raw_response": True,
+        },
+    )
+
+    result = json.loads(response.content[0].text)
+    assert result == raw_response
+    mock_jira_fetcher.search_tempo_worklogs.assert_called_once_with(
+        date_from="2024-01-01",
+        date_to="2024-01-01",
+        project_keys=None,
+        issue_keys=None,
+        workers=None,
+        raw_response=True,
+    )
 
 
 @pytest.mark.anyio
