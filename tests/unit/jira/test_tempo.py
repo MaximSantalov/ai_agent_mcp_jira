@@ -1,7 +1,6 @@
 """Tests for the Jira Tempo Timesheets mixin."""
 
 import pytest
-
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import HTTPError
 
