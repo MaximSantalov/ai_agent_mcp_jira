@@ -88,6 +88,7 @@ def mock_jira_fetcher():
     mock_fetcher.get_issue_watchers.return_value = {"watchCount": 0, "watchers": []}
     mock_fetcher.get_worklogs.return_value = []
     mock_fetcher.search_tempo_worklogs.return_value = []
+    mock_fetcher.resolve_tempo_worker_names.return_value = {}
 
     # Configure search_issues to return fixture data
     def mock_search_issues(jql, **kwargs):
@@ -3287,16 +3288,32 @@ async def test_add_worklog(jira_client, mock_jira_fetcher):
     assert result["worklog"]["time_spent_seconds"] == 5400
 
 
+def _tempo_worklog(
+    worklog_id: int, worker: str, issue_key: str, seconds: int, day: str = "05"
+) -> dict:
+    return {
+        "tempoWorklogId": worklog_id,
+        "worker": worker,
+        "timeSpentSeconds": seconds,
+        "started": f"2024-01-{day} 00:00:00.000",
+        "issue": {"key": issue_key, "projectKey": issue_key.split("-")[0]},
+    }
+
+
 @pytest.mark.anyio
-async def test_get_tempo_worklogs_limits_and_reports_results(
+async def test_get_tempo_worklogs_returns_totals_names_and_worklogs(
     jira_client, mock_jira_fetcher
 ):
-    """Tempo worklogs are filtered, limited, and returned with result metadata."""
-    mock_jira_fetcher.search_tempo_worklogs.return_value = [
-        {"tempoWorklogId": 1},
-        {"tempoWorklogId": 2},
-        {"tempoWorklogId": 3},
+    """Filters are passed through; totals and worker names accompany the list."""
+    worklogs = [
+        _tempo_worklog(1, "JIRAUSER1", "PROJ-1", 3600),
+        _tempo_worklog(2, "JIRAUSER2", "PROJ-1", 1800),
+        _tempo_worklog(3, "JIRAUSER1", "OPS-7", 900, day="06"),
     ]
+    mock_jira_fetcher.search_tempo_worklogs.return_value = worklogs
+    mock_jira_fetcher.resolve_tempo_worker_names.return_value = {
+        "JIRAUSER1": "Alice Example"
+    }
 
     response = await jira_client.call_tool(
         "jira_get_tempo_worklogs",
@@ -3306,7 +3323,6 @@ async def test_get_tempo_worklogs_limits_and_reports_results(
             "project_keys": ["PROJ"],
             "issue_keys": ["PROJ-1"],
             "workers": ["alice"],
-            "limit": 2,
         },
     )
 
@@ -3318,15 +3334,97 @@ async def test_get_tempo_worklogs_limits_and_reports_results(
         workers=["alice"],
         raw_response=False,
     )
+    mock_jira_fetcher.resolve_tempo_worker_names.assert_called_once_with(
+        ["JIRAUSER1", "JIRAUSER2"]
+    )
     result = json.loads(response.content[0].text)
     assert result == {
         "date_from": "2024-01-01",
         "date_to": "2024-01-31",
-        "count": 2,
+        "count": 3,
         "available_in_response": 3,
-        "truncated": True,
-        "worklogs": [{"tempoWorklogId": 1}, {"tempoWorklogId": 2}],
+        "truncated": False,
+        "totals": {
+            "seconds": 6300,
+            "seconds_by_worker": {"JIRAUSER1": 4500, "JIRAUSER2": 1800},
+            "seconds_by_issue": {"PROJ-1": 5400, "OPS-7": 900},
+            "seconds_by_project": {"PROJ": 5400, "OPS": 900},
+            "seconds_by_date": {"2024-01-05": 5400, "2024-01-06": 900},
+            "seconds_by_worker_issue": {
+                "JIRAUSER1": {"PROJ-1": 3600, "OPS-7": 900},
+                "JIRAUSER2": {"PROJ-1": 1800},
+            },
+            "seconds_by_worker_date": {
+                "JIRAUSER1": {"2024-01-05": 3600, "2024-01-06": 900},
+                "JIRAUSER2": {"2024-01-05": 1800},
+            },
+        },
+        "worker_names": {"JIRAUSER1": "Alice Example"},
+        "worklogs": worklogs,
     }
+
+
+@pytest.mark.anyio
+async def test_get_tempo_worklogs_limit_cuts_only_the_list(
+    jira_client, mock_jira_fetcher
+):
+    """`limit` truncates the listed worklogs; totals still cover every worklog."""
+    worklogs = [
+        _tempo_worklog(1, "JIRAUSER1", "PROJ-1", 3600),
+        _tempo_worklog(2, "JIRAUSER1", "PROJ-1", 3600),
+        _tempo_worklog(3, "JIRAUSER2", "PROJ-2", 7200),
+    ]
+    mock_jira_fetcher.search_tempo_worklogs.return_value = worklogs
+
+    response = await jira_client.call_tool(
+        "jira_get_tempo_worklogs",
+        {"date_from": "2024-01-01", "date_to": "2024-01-31", "limit": 1},
+    )
+
+    result = json.loads(response.content[0].text)
+    assert result["count"] == 1
+    assert result["available_in_response"] == 3
+    assert result["truncated"] is True
+    assert result["worklogs"] == worklogs[:1]
+    assert result["totals"]["seconds"] == 14400
+    assert result["totals"]["seconds_by_worker"] == {
+        "JIRAUSER1": 7200,
+        "JIRAUSER2": 7200,
+    }
+
+
+@pytest.mark.anyio
+async def test_get_tempo_worklogs_defaults_to_2000_listed(
+    jira_client, mock_jira_fetcher
+):
+    """Without `limit` up to 2000 worklogs are listed."""
+    worklogs = [
+        _tempo_worklog(index, "JIRAUSER1", "PROJ-1", 60) for index in range(2001)
+    ]
+    mock_jira_fetcher.search_tempo_worklogs.return_value = worklogs
+
+    response = await jira_client.call_tool(
+        "jira_get_tempo_worklogs",
+        {"date_from": "2024-01-01", "date_to": "2024-01-31"},
+    )
+
+    result = json.loads(response.content[0].text)
+    assert result["count"] == 2000
+    assert result["truncated"] is True
+    assert result["totals"]["seconds"] == 2001 * 60
+
+
+@pytest.mark.anyio
+async def test_get_tempo_worklogs_rejects_limit_above_2000(
+    jira_client, mock_jira_fetcher
+):
+    """`limit` keeps its schema bound of 2000."""
+    with pytest.raises(ToolError):
+        await jira_client.call_tool(
+            "jira_get_tempo_worklogs",
+            {"date_from": "2024-01-01", "date_to": "2024-01-31", "limit": 2001},
+        )
+    mock_jira_fetcher.search_tempo_worklogs.assert_not_called()
 
 
 @pytest.mark.anyio
