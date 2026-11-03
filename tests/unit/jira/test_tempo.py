@@ -2,7 +2,79 @@
 
 import pytest
 
-from mcp_atlassian.jira.tempo import TempoMixin
+from requests.exceptions import ConnectionError as RequestsConnectionError
+from requests.exceptions import HTTPError
+
+from mcp_atlassian.jira import tempo as tempo_module
+from mcp_atlassian.jira.tempo import TempoMixin, summarize_tempo_worklogs
+
+RAW_TEMPO_DAY = [
+    {
+        "timeSpentSeconds": 18000,
+        "worker": "JIRAUSER10736",
+        "started": "2026-10-05 00:00:00.000",
+        "issue": {"key": "ZUP-210", "projectKey": "ZUP"},
+    },
+    {
+        "timeSpentSeconds": 900,
+        "worker": "JIRAUSER10736",
+        "started": "2026-10-05 00:00:00.000",
+        "issue": {"key": "KPICO-42", "projectKey": "KPICO"},
+    },
+    {
+        "timeSpentSeconds": 10800,
+        "worker": "JIRAUSER10736",
+        "started": "2026-10-05 00:00:00.000",
+        "issue": {"key": "DPU-1", "projectKey": "DPU"},
+    },
+]
+
+
+def test_summarize_tempo_worklogs_builds_every_breakdown():
+    """Three worklogs of one person on one day add up to 29700 s in every slice."""
+    assert summarize_tempo_worklogs(RAW_TEMPO_DAY) == {
+        "seconds": 29700,
+        "seconds_by_worker": {"JIRAUSER10736": 29700},
+        "seconds_by_issue": {"ZUP-210": 18000, "KPICO-42": 900, "DPU-1": 10800},
+        "seconds_by_project": {"ZUP": 18000, "KPICO": 900, "DPU": 10800},
+        "seconds_by_date": {"2026-10-05": 29700},
+        "seconds_by_worker_issue": {
+            "JIRAUSER10736": {"ZUP-210": 18000, "KPICO-42": 900, "DPU-1": 10800}
+        },
+        "seconds_by_worker_date": {"JIRAUSER10736": {"2026-10-05": 29700}},
+    }
+
+
+def test_summarize_tempo_worklogs_skips_entries_without_seconds():
+    """Entries without numeric seconds do not break or inflate the totals."""
+    worklogs = [
+        {
+            "timeSpentSeconds": 18000,
+            "worker": "JIRAUSER10736",
+            "started": "2026-10-05 00:00:00.000",
+            "issue": {"key": "ZUP-210", "projectKey": "ZUP"},
+        },
+        {"timeSpentSeconds": "5h", "worker": "JIRAUSER10736"},
+        {"timeSpentSeconds": True, "worker": "JIRAUSER10736"},
+        {"worker": "JIRAUSER10736"},
+        {"timeSpentSeconds": 900, "issue": "not-an-object"},
+    ]
+
+    totals = summarize_tempo_worklogs(worklogs)
+
+    assert totals["seconds"] == 18900
+    assert totals["seconds_by_worker"] == {"JIRAUSER10736": 18000}
+    assert totals["seconds_by_issue"] == {"ZUP-210": 18000}
+    assert totals["seconds_by_date"] == {"2026-10-05": 18000}
+    assert totals["seconds_by_worker_date"] == {"JIRAUSER10736": {"2026-10-05": 18000}}
+
+
+def test_summarize_tempo_worklogs_handles_empty_result():
+    """An empty period yields zero seconds and empty breakdowns."""
+    totals = summarize_tempo_worklogs([])
+
+    assert totals["seconds"] == 0
+    assert totals["seconds_by_worker_issue"] == {}
 
 
 @pytest.fixture
@@ -91,3 +163,51 @@ def test_search_tempo_worklogs_can_return_raw_response(tempo_mixin):
     )
 
     assert result is response
+
+
+@pytest.fixture
+def clean_worker_name_cache(monkeypatch):
+    """Isolate the per-process worker name cache between tests."""
+    monkeypatch.setattr(tempo_module, "_WORKER_NAME_CACHE", {})
+
+
+def test_resolve_tempo_worker_names_looks_up_by_key_and_caches(
+    tempo_mixin, clean_worker_name_cache
+):
+    """Each key is fetched once by user key; repeated calls use the cache."""
+    tempo_mixin.jira.user.side_effect = lambda key: {"displayName": f"Name {key}"}
+
+    first = tempo_mixin.resolve_tempo_worker_names(
+        ["JIRAUSER1", "JIRAUSER2", "JIRAUSER1"]
+    )
+    second = tempo_mixin.resolve_tempo_worker_names(["JIRAUSER1"])
+
+    assert first == {"JIRAUSER1": "Name JIRAUSER1", "JIRAUSER2": "Name JIRAUSER2"}
+    assert second == {"JIRAUSER1": "Name JIRAUSER1"}
+    assert [call.kwargs for call in tempo_mixin.jira.user.call_args_list] == [
+        {"key": "JIRAUSER1"},
+        {"key": "JIRAUSER2"},
+    ]
+
+
+def test_resolve_tempo_worker_names_skips_failed_lookups(
+    tempo_mixin, clean_worker_name_cache
+):
+    """A failed or empty lookup leaves the key unnamed without failing the rest."""
+
+    def lookup(key):
+        if key == "JIRAUSER404":
+            raise HTTPError("404 Client Error")
+        if key == "JIRAUSERDOWN":
+            raise RequestsConnectionError("connection refused")
+        if key == "JIRAUSEREMPTY":
+            return {"displayName": ""}
+        return {"displayName": "Test Worker"}
+
+    tempo_mixin.jira.user.side_effect = lookup
+
+    names = tempo_mixin.resolve_tempo_worker_names(
+        ["JIRAUSER404", "JIRAUSERDOWN", "JIRAUSEREMPTY", "JIRAUSER10736"]
+    )
+
+    assert names == {"JIRAUSER10736": "Test Worker"}

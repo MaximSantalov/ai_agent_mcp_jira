@@ -14,6 +14,7 @@ from requests.exceptions import HTTPError
 from mcp_atlassian.exceptions import MCPAtlassianAuthenticationError
 from mcp_atlassian.jira.constants import DEFAULT_READ_JIRA_FIELDS
 from mcp_atlassian.jira.forms_common import convert_datetime_to_timestamp
+from mcp_atlassian.jira.tempo import summarize_tempo_worklogs
 from mcp_atlassian.models.jira import JiraAttachment
 from mcp_atlassian.models.jira.common import JiraUser
 from mcp_atlassian.servers.async_utils import run_jira_fetcher_call
@@ -1203,15 +1204,24 @@ async def get_tempo_worklogs(
     ] = None,
     limit: Annotated[
         int,
-        Field(description="Maximum returned worklogs", ge=1, le=2000),
-    ] = 500,
+        Field(
+            description="Maximum worklogs listed; totals are not affected",
+            ge=1,
+            le=2000,
+        ),
+    ] = 2000,
     *,
     raw_response: Annotated[
         bool,
         Field(description="Return original Tempo JSON for diagnostics"),
     ] = False,
 ) -> str:
-    """Search Tempo Timesheets DC worklogs by an inclusive date range."""
+    """Search Tempo Timesheets DC worklogs by an inclusive date range.
+
+    `totals` are summed over every worklog in the range; `worklogs` is a sample of
+    at most `limit` entries for comments, dates and listing. Do not sum hours from
+    `worklogs`. `worker_names` maps worker keys to display names.
+    """
     jira = await get_jira_fetcher(ctx)
     result = await run_jira_fetcher_call(
         jira.search_tempo_worklogs,
@@ -1226,6 +1236,11 @@ async def get_tempo_worklogs(
     if raw_response:
         return json.dumps(result, indent=2, ensure_ascii=False)
 
+    totals = summarize_tempo_worklogs(result)
+    worker_names = await run_jira_fetcher_call(
+        jira.resolve_tempo_worker_names,
+        list(totals["seconds_by_worker"]),
+    )
     selected = result[:limit]
     return json.dumps(
         {
@@ -1234,6 +1249,8 @@ async def get_tempo_worklogs(
             "count": len(selected),
             "available_in_response": len(result),
             "truncated": len(result) > limit,
+            "totals": totals,
+            "worker_names": worker_names,
             "worklogs": selected,
         },
         indent=2,

@@ -2,10 +2,92 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from typing import Any
 
+from requests.exceptions import RequestException
+
 from .client import JiraClient
+
+logger = logging.getLogger("mcp-jira")
+
+_WORKER_NAME_CACHE: dict[tuple[str, str], str] = {}
+
+
+def _add_seconds(bucket: dict[str, int], key: str, seconds: int) -> None:
+    bucket[key] = bucket.get(key, 0) + seconds
+
+
+def _add_nested_seconds(
+    bucket: dict[str, dict[str, int]], outer: str, inner: str, seconds: int
+) -> None:
+    _add_seconds(bucket.setdefault(outer, {}), inner, seconds)
+
+
+def _non_empty_str(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def summarize_tempo_worklogs(worklogs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Sum spent seconds over every worklog, by worker, issue, project and date.
+
+    Totals must be computed from the full Tempo result, before the listed worklogs
+    are cut to ``limit``, so they stay complete when the list is truncated.
+
+    Args:
+        worklogs: Normalized Tempo worklogs.
+
+    Returns:
+        Total seconds plus breakdowns by worker, issue, project, work date
+        (``started[:10]``), worker x issue and worker x date. Entries without
+        numeric ``timeSpentSeconds`` are skipped.
+    """
+    by_worker: dict[str, int] = {}
+    by_issue: dict[str, int] = {}
+    by_project: dict[str, int] = {}
+    by_date: dict[str, int] = {}
+    by_worker_issue: dict[str, dict[str, int]] = {}
+    by_worker_date: dict[str, dict[str, int]] = {}
+    total = 0
+    for worklog in worklogs:
+        seconds = worklog.get("timeSpentSeconds")
+        if isinstance(seconds, bool) or not isinstance(seconds, int | float):
+            continue
+        spent = int(seconds)
+        total += spent
+
+        worker = _non_empty_str(worklog.get("worker"))
+        started = _non_empty_str(worklog.get("started"))
+        work_date = started[:10] if started else None
+        issue = worklog.get("issue")
+        issue_key = project_key = None
+        if isinstance(issue, dict):
+            issue_key = _non_empty_str(issue.get("key"))
+            project_key = _non_empty_str(issue.get("projectKey"))
+
+        if worker:
+            _add_seconds(by_worker, worker, spent)
+        if issue_key:
+            _add_seconds(by_issue, issue_key, spent)
+        if project_key:
+            _add_seconds(by_project, project_key, spent)
+        if work_date:
+            _add_seconds(by_date, work_date, spent)
+        if worker and issue_key:
+            _add_nested_seconds(by_worker_issue, worker, issue_key, spent)
+        if worker and work_date:
+            _add_nested_seconds(by_worker_date, worker, work_date, spent)
+
+    return {
+        "seconds": total,
+        "seconds_by_worker": by_worker,
+        "seconds_by_issue": by_issue,
+        "seconds_by_project": by_project,
+        "seconds_by_date": by_date,
+        "seconds_by_worker_issue": by_worker_issue,
+        "seconds_by_worker_date": by_worker_date,
+    }
 
 
 class TempoMixin(JiraClient):
@@ -86,3 +168,39 @@ class TempoMixin(JiraClient):
         if raw_response:
             return response
         return self._extract_tempo_worklogs(response)
+
+    def resolve_tempo_worker_names(self, worker_keys: list[str]) -> dict[str, str]:
+        """Map Tempo worker keys (``JIRAUSER...``) to Jira display names.
+
+        Names are cached per process and Jira URL. A key whose lookup fails is
+        left out of the result, so the caller keeps the bare key.
+
+        Args:
+            worker_keys: Jira user keys as returned in Tempo ``worker`` fields.
+
+        Returns:
+            Mapping of user key to display name for every key that resolved.
+        """
+        base_url = str(getattr(self.config, "url", ""))
+        names: dict[str, str] = {}
+        for key in dict.fromkeys(worker_keys):
+            cache_key = (base_url, key)
+            cached = _WORKER_NAME_CACHE.get(cache_key)
+            if cached is not None:
+                names[key] = cached
+                continue
+            try:
+                user_data = self.jira.user(key=key)
+            except RequestException as exc:
+                logger.warning("Tempo worker name lookup failed for %s: %s", key, exc)
+                continue
+            display_name = (
+                _non_empty_str(user_data.get("displayName"))
+                if isinstance(user_data, dict)
+                else None
+            )
+            if display_name is None:
+                continue
+            _WORKER_NAME_CACHE[cache_key] = display_name
+            names[key] = display_name
+        return names
