@@ -1220,7 +1220,8 @@ async def get_tempo_worklogs(
 
     `totals` are summed over every worklog in the range; `worklogs` is a sample of
     at most `limit` entries for comments, dates and listing. Do not sum hours from
-    `worklogs`. `worker_names` maps worker keys to display names.
+    `worklogs`. `worker_names` maps worker keys to display names, and
+    `project_names` maps project keys to project names.
     """
     jira = await get_jira_fetcher(ctx)
     result = await run_jira_fetcher_call(
@@ -1241,6 +1242,10 @@ async def get_tempo_worklogs(
         jira.resolve_tempo_worker_names,
         list(totals["seconds_by_worker"]),
     )
+    project_names = await run_jira_fetcher_call(
+        jira.resolve_tempo_project_names,
+        list(totals["seconds_by_project"]),
+    )
     selected = result[:limit]
     return json.dumps(
         {
@@ -1251,6 +1256,7 @@ async def get_tempo_worklogs(
             "truncated": len(result) > limit,
             "totals": totals,
             "worker_names": worker_names,
+            "project_names": project_names,
             "worklogs": selected,
         },
         indent=2,
