@@ -13,6 +13,7 @@ from .client import JiraClient
 logger = logging.getLogger("mcp-jira")
 
 _WORKER_NAME_CACHE: dict[tuple[str, str], str] = {}
+_PROJECT_NAME_CACHE: dict[tuple[str, str], str] = {}
 
 
 def _add_seconds(bucket: dict[str, int], key: str, seconds: int) -> None:
@@ -40,13 +41,15 @@ def summarize_tempo_worklogs(worklogs: list[dict[str, Any]]) -> dict[str, Any]:
 
     Returns:
         Total seconds plus breakdowns by worker, issue, project, work date
-        (``started[:10]``), worker x issue and worker x date. Entries without
+        (``started[:10]``), worker x project, worker x issue and worker x date.
+        Entries without
         numeric ``timeSpentSeconds`` are skipped.
     """
     by_worker: dict[str, int] = {}
     by_issue: dict[str, int] = {}
     by_project: dict[str, int] = {}
     by_date: dict[str, int] = {}
+    by_worker_project: dict[str, dict[str, int]] = {}
     by_worker_issue: dict[str, dict[str, int]] = {}
     by_worker_date: dict[str, dict[str, int]] = {}
     total = 0
@@ -74,6 +77,8 @@ def summarize_tempo_worklogs(worklogs: list[dict[str, Any]]) -> dict[str, Any]:
             _add_seconds(by_project, project_key, spent)
         if work_date:
             _add_seconds(by_date, work_date, spent)
+        if worker and project_key:
+            _add_nested_seconds(by_worker_project, worker, project_key, spent)
         if worker and issue_key:
             _add_nested_seconds(by_worker_issue, worker, issue_key, spent)
         if worker and work_date:
@@ -85,6 +90,7 @@ def summarize_tempo_worklogs(worklogs: list[dict[str, Any]]) -> dict[str, Any]:
         "seconds_by_issue": by_issue,
         "seconds_by_project": by_project,
         "seconds_by_date": by_date,
+        "seconds_by_worker_project": by_worker_project,
         "seconds_by_worker_issue": by_worker_issue,
         "seconds_by_worker_date": by_worker_date,
     }
@@ -203,4 +209,40 @@ class TempoMixin(JiraClient):
                 continue
             _WORKER_NAME_CACHE[cache_key] = display_name
             names[key] = display_name
+        return names
+
+    def resolve_tempo_project_names(self, project_keys: list[str]) -> dict[str, str]:
+        """Map Jira project keys to project names.
+
+        Names are cached per process and Jira URL. A key whose lookup fails is
+        left out of the result, so the caller keeps the bare key.
+
+        Args:
+            project_keys: Jira project keys as returned in Tempo ``projectKey``.
+
+        Returns:
+            Mapping of project key to project name for every key that resolved.
+        """
+        base_url = str(getattr(self.config, "url", ""))
+        names: dict[str, str] = {}
+        for key in dict.fromkeys(project_keys):
+            cache_key = (base_url, key)
+            cached = _PROJECT_NAME_CACHE.get(cache_key)
+            if cached is not None:
+                names[key] = cached
+                continue
+            try:
+                project_data = self.jira.project(key)
+            except RequestException as exc:
+                logger.warning("Tempo project name lookup failed for %s: %s", key, exc)
+                continue
+            name = (
+                _non_empty_str(project_data.get("name"))
+                if isinstance(project_data, dict)
+                else None
+            )
+            if name is None:
+                continue
+            _PROJECT_NAME_CACHE[cache_key] = name
+            names[key] = name
         return names

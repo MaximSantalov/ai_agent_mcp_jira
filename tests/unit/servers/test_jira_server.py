@@ -89,6 +89,7 @@ def mock_jira_fetcher():
     mock_fetcher.get_worklogs.return_value = []
     mock_fetcher.search_tempo_worklogs.return_value = []
     mock_fetcher.resolve_tempo_worker_names.return_value = {}
+    mock_fetcher.resolve_tempo_project_names.return_value = {}
 
     # Configure search_issues to return fixture data
     def mock_search_issues(jql, **kwargs):
@@ -3314,6 +3315,7 @@ async def test_get_tempo_worklogs_returns_totals_names_and_worklogs(
     mock_jira_fetcher.resolve_tempo_worker_names.return_value = {
         "JIRAUSER1": "Alice Example"
     }
+    mock_jira_fetcher.resolve_tempo_project_names.return_value = {"PROJ": "Project One"}
 
     response = await jira_client.call_tool(
         "jira_get_tempo_worklogs",
@@ -3337,6 +3339,9 @@ async def test_get_tempo_worklogs_returns_totals_names_and_worklogs(
     mock_jira_fetcher.resolve_tempo_worker_names.assert_called_once_with(
         ["JIRAUSER1", "JIRAUSER2"]
     )
+    mock_jira_fetcher.resolve_tempo_project_names.assert_called_once_with(
+        ["PROJ", "OPS"]
+    )
     result = json.loads(response.content[0].text)
     assert result == {
         "date_from": "2024-01-01",
@@ -3350,6 +3355,10 @@ async def test_get_tempo_worklogs_returns_totals_names_and_worklogs(
             "seconds_by_issue": {"PROJ-1": 5400, "OPS-7": 900},
             "seconds_by_project": {"PROJ": 5400, "OPS": 900},
             "seconds_by_date": {"2024-01-05": 5400, "2024-01-06": 900},
+            "seconds_by_worker_project": {
+                "JIRAUSER1": {"PROJ": 3600, "OPS": 900},
+                "JIRAUSER2": {"PROJ": 1800},
+            },
             "seconds_by_worker_issue": {
                 "JIRAUSER1": {"PROJ-1": 3600, "OPS-7": 900},
                 "JIRAUSER2": {"PROJ-1": 1800},
@@ -3360,6 +3369,7 @@ async def test_get_tempo_worklogs_returns_totals_names_and_worklogs(
             },
         },
         "worker_names": {"JIRAUSER1": "Alice Example"},
+        "project_names": {"PROJ": "Project One"},
         "worklogs": worklogs,
     }
 

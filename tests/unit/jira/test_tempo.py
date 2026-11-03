@@ -37,6 +37,9 @@ def test_summarize_tempo_worklogs_builds_every_breakdown():
         "seconds_by_issue": {"ZUP-210": 18000, "KPICO-42": 900, "DPU-1": 10800},
         "seconds_by_project": {"ZUP": 18000, "KPICO": 900, "DPU": 10800},
         "seconds_by_date": {"2026-10-05": 29700},
+        "seconds_by_worker_project": {
+            "JIRAUSER10736": {"ZUP": 18000, "KPICO": 900, "DPU": 10800}
+        },
         "seconds_by_worker_issue": {
             "JIRAUSER10736": {"ZUP-210": 18000, "KPICO-42": 900, "DPU-1": 10800}
         },
@@ -74,6 +77,7 @@ def test_summarize_tempo_worklogs_handles_empty_result():
 
     assert totals["seconds"] == 0
     assert totals["seconds_by_worker_issue"] == {}
+    assert totals["seconds_by_worker_project"] == {}
 
 
 @pytest.fixture
@@ -170,6 +174,12 @@ def clean_worker_name_cache(monkeypatch):
     monkeypatch.setattr(tempo_module, "_WORKER_NAME_CACHE", {})
 
 
+@pytest.fixture
+def clean_project_name_cache(monkeypatch):
+    """Isolate the per-process project name cache between tests."""
+    monkeypatch.setattr(tempo_module, "_PROJECT_NAME_CACHE", {})
+
+
 def test_resolve_tempo_worker_names_looks_up_by_key_and_caches(
     tempo_mixin, clean_worker_name_cache
 ):
@@ -210,3 +220,41 @@ def test_resolve_tempo_worker_names_skips_failed_lookups(
     )
 
     assert names == {"JIRAUSER10736": "Test Worker"}
+
+
+def test_resolve_tempo_project_names_looks_up_by_key_and_caches(
+    tempo_mixin, clean_project_name_cache
+):
+    """Each project key is fetched once; repeated calls use the cache."""
+    tempo_mixin.jira.project.side_effect = lambda key: {"name": f"Project {key}"}
+
+    first = tempo_mixin.resolve_tempo_project_names(["ZUP", "KPICO", "ZUP"])
+    second = tempo_mixin.resolve_tempo_project_names(["ZUP"])
+
+    assert first == {"ZUP": "Project ZUP", "KPICO": "Project KPICO"}
+    assert second == {"ZUP": "Project ZUP"}
+    assert [call.args for call in tempo_mixin.jira.project.call_args_list] == [
+        ("ZUP",),
+        ("KPICO",),
+    ]
+
+
+def test_resolve_tempo_project_names_skips_failed_lookups(
+    tempo_mixin, clean_project_name_cache
+):
+    """A failed or empty lookup leaves the key unnamed without failing the rest."""
+
+    def lookup(key):
+        if key == "GONE":
+            raise HTTPError("404 Client Error")
+        if key == "DOWN":
+            raise RequestsConnectionError("connection refused")
+        if key == "EMPTY":
+            return {"name": ""}
+        return {"name": "Zarplata"}
+
+    tempo_mixin.jira.project.side_effect = lookup
+
+    names = tempo_mixin.resolve_tempo_project_names(["GONE", "DOWN", "EMPTY", "ZUP"])
+
+    assert names == {"ZUP": "Zarplata"}
