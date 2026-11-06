@@ -29,6 +29,7 @@ from .queues import QueuesMixin
 from .sla import SLAMixin
 from .search import SearchMixin
 from .sprints import SprintsMixin
+from .tempo import TempoMixin
 from .transitions import TransitionsMixin
 from .users import UsersMixin
 from .watchers import WatchersMixin
@@ -43,6 +44,7 @@ class JiraFetcher(
     FormattingMixin,
     TransitionsMixin,
     WorklogMixin,
+    TempoMixin,
     EpicsMixin,
     CommentsMixin,
     CustomerRequestsMixin,
@@ -69,6 +71,7 @@ class JiraFetcher(
     - FormattingMixin: Content formatting utilities
     - TransitionsMixin: Issue transition operations
     - WorklogMixin: Worklog operations
+    - TempoMixin: Tempo Timesheets worklog operations
     - EpicsMixin: Epic operations
     - CommentsMixin: Comment operations
     - SearchMixin: Search operations

@@ -14,6 +14,7 @@ from requests.exceptions import HTTPError
 from mcp_atlassian.exceptions import MCPAtlassianAuthenticationError
 from mcp_atlassian.jira.constants import DEFAULT_READ_JIRA_FIELDS
 from mcp_atlassian.jira.forms_common import convert_datetime_to_timestamp
+from mcp_atlassian.jira.tempo import summarize_tempo_worklogs
 from mcp_atlassian.models.jira import JiraAttachment
 from mcp_atlassian.models.jira.common import JiraUser
 from mcp_atlassian.servers.async_utils import run_jira_fetcher_call
@@ -1173,6 +1174,94 @@ async def get_worklog(
     worklogs = jira.get_worklogs(issue_key)
     result = {"worklogs": worklogs}
     return json.dumps(result, indent=2, ensure_ascii=False)
+
+
+@jira_mcp.tool(
+    tags={"jira", "tempo", "read", "toolset:jira_worklog"},
+    annotations={"title": "Get Tempo Worklogs", "readOnlyHint": True},
+)
+async def get_tempo_worklogs(
+    ctx: Context,
+    date_from: Annotated[
+        str,
+        Field(description="First worklog date, inclusive, in YYYY-MM-DD format"),
+    ],
+    date_to: Annotated[
+        str,
+        Field(description="Last worklog date, inclusive, in YYYY-MM-DD format"),
+    ],
+    project_keys: Annotated[
+        list[str] | None,
+        Field(description="Optional Jira project keys, for example ['PROJ']"),
+    ] = None,
+    issue_keys: Annotated[
+        list[str] | None,
+        Field(description="Optional Jira issue keys, for example ['PROJ-123']"),
+    ] = None,
+    workers: Annotated[
+        list[str] | None,
+        Field(description="Optional Jira or Tempo user keys"),
+    ] = None,
+    limit: Annotated[
+        int,
+        Field(
+            description="Maximum worklogs listed; totals are not affected",
+            ge=1,
+            le=2000,
+        ),
+    ] = 2000,
+    *,
+    raw_response: Annotated[
+        bool,
+        Field(description="Return original Tempo JSON for diagnostics"),
+    ] = False,
+) -> str:
+    """Search Tempo Timesheets DC worklogs by an inclusive date range.
+
+    `totals` are summed over every worklog in the range; `worklogs` is a sample of
+    at most `limit` entries for comments, dates and listing. Do not sum hours from
+    `worklogs`. `worker_names` maps worker keys to display names, and
+    `project_names` maps project keys to project names.
+    """
+    jira = await get_jira_fetcher(ctx)
+    result = await run_jira_fetcher_call(
+        jira.search_tempo_worklogs,
+        date_from=date_from,
+        date_to=date_to,
+        project_keys=project_keys,
+        issue_keys=issue_keys,
+        workers=workers,
+        raw_response=raw_response,
+    )
+
+    if raw_response:
+        return json.dumps(result, indent=2, ensure_ascii=False)
+
+    totals = summarize_tempo_worklogs(result)
+    worker_names = await run_jira_fetcher_call(
+        jira.resolve_tempo_worker_names,
+        list(totals["seconds_by_worker"]),
+    )
+    project_names = await run_jira_fetcher_call(
+        jira.resolve_tempo_project_names,
+        list(totals["seconds_by_project"]),
+    )
+    selected = result[:limit]
+    return json.dumps(
+        {
+            "date_from": date_from,
+            "date_to": date_to,
+            "count": len(selected),
+            "available_in_response": len(result),
+            "truncated": len(result) > limit,
+            "totals": totals,
+            "worker_names": worker_names,
+            "project_names": project_names,
+            "worklogs": selected,
+        },
+        indent=2,
+        ensure_ascii=False,
+    )
 
 
 @jira_mcp.tool(

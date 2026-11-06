@@ -1,5 +1,6 @@
 # Use a Python image with uv pre-installed
-FROM ghcr.io/astral-sh/uv:python3.13-alpine AS uv
+# FROM ghcr.io/astral-sh/uv:python3.13-alpine AS uv
+FROM nexus.pgk.ru/base-images/python-oracle:3.13-slim-uv-0.6 AS uv
 
 # Install the project into `/app`
 WORKDIR /app
@@ -11,21 +12,20 @@ ENV UV_COMPILE_BYTECODE=1
 ENV UV_LINK_MODE=copy
 
 # Generate proper TOML lockfile first
-RUN --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    --mount=type=bind,source=README.md,target=README.md \
-    uv lock
+# COPY pyproject.toml pyproject.toml
+# COPY README.md README.md
+COPY . /app
+RUN rm -f uv.lock
+RUN ls -lah
+RUN uv lock
+RUN ls -lah
 
 # Install the project's dependencies using the lockfile
-RUN --mount=type=cache,target=/root/.cache/uv \
-    --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    --mount=type=bind,source=uv.lock,target=uv.lock \
-    uv sync --frozen --extra wpad --no-install-project --no-dev --no-editable
+RUN uv sync --frozen --extra wpad --no-install-project --no-dev --no-editable
 
 # Then, copy the rest of the project source code and install it
-COPY . /app
-RUN --mount=type=cache,target=/root/.cache/uv \
-    --mount=type=bind,source=uv.lock,target=uv.lock \
-    uv sync --frozen --extra wpad --no-dev --no-editable
+# COPY . /app
+RUN uv sync --frozen --extra wpad --no-dev --no-editable
 
 # Remove unnecessary files from the virtual environment before copying
 RUN find /app/.venv -name '__pycache__' -type d -exec rm -rf {} + && \
@@ -34,14 +34,17 @@ RUN find /app/.venv -name '__pycache__' -type d -exec rm -rf {} + && \
     echo "Cleaned up .venv"
 
 # Final stage
-FROM python:3.13-alpine
+# FROM python:3.13-alpine
+FROM nexus.pgk.ru/base-images/python:3.13-slim-trixie-uv-0.6
 
 # Create a non-root user 'app'
-RUN adduser -D -h /home/app -s /bin/sh app
+# RUN adduser -D -h /home/app -s /bin/sh app
 WORKDIR /app
-USER app
+USER python
 
-COPY --from=uv --chown=app:app /app/.venv /app/.venv
+COPY --from=uv --chown=python:python /app/.venv /app/.venv
+
+RUN ls -lah
 
 # Place executables in the environment at the front of the path
 ENV PATH="/app/.venv/bin:$PATH"

@@ -58,6 +58,24 @@ Get worklog entries for a Jira issue.
 
 ---
 
+### Get Tempo Worklogs
+
+Search Tempo Timesheets DC worklogs by an inclusive date range.
+
+**Parameters:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `date_from` | `string` | Yes | First worklog date, inclusive, in YYYY-MM-DD format |
+| `date_to` | `string` | Yes | Last worklog date, inclusive, in YYYY-MM-DD format |
+| `project_keys` | `array` | No | Optional Jira project keys, for example ['PROJ'] |
+| `issue_keys` | `array` | No | Optional Jira issue keys, for example ['PROJ-123'] |
+| `workers` | `array` | No | Optional Jira or Tempo user keys |
+| `limit` | `integer` | No | Maximum worklogs listed; totals are not affected |
+| `raw_response` | `boolean` | No | Return original Tempo JSON for diagnostics |
+
+---
+
 ### Add Worklog
 
 Add a worklog entry to a Jira issue.
